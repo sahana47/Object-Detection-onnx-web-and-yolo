@@ -22,6 +22,7 @@ self.onmessage = async function (e) {
   let muxer = null;
   let frameCount = 0;
   let totalFrames = 0;
+  let finalizationStarted = false;
 
   // Frame queue for processing
   let frameQueue = [];
@@ -164,17 +165,19 @@ self.onmessage = async function (e) {
 
   // Finalize video processing
   async function finalizeVideo() {
+    if (finalizationStarted) return;
+    finalizationStarted = true;
+
     try {
       self.postMessage({ statusMsg: "🔄 Finalize Video Encoding..." });
 
       if (decoder && decoder.state === "configured") {
         await decoder.flush();
-        await decoder.close();
-        return;
+        decoder.close();
       }
       if (encoder && encoder.state === "configured") {
         await encoder.flush();
-        await encoder.close();
+        encoder.close();
       }
 
       // Video muxer finalize

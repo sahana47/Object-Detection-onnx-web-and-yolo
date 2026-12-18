@@ -7,6 +7,8 @@ import { draw_bounding_boxes } from "./utils/draw_bounding_boxes";
 import { BYTETracker } from "./utils/tracker";
 import classes from "./utils/yolo_classes.json";
 
+const CAMERA_STORAGE_KEY = "yolo-byte-track-camera-device";
+
 // TODO: add set class.json
 
 // set Components
@@ -14,6 +16,8 @@ function SettingsPanel({
   backendSelectorRef,
   modelSelectorRef,
   cameraSelectorRef,
+  selectedCameraId,
+  onCameraChange,
   imgszTypeSelectorRef,
   cameras,
   customModels,
@@ -63,9 +67,12 @@ function SettingsPanel({
         <label>Camera:</label>
         <select
           ref={cameraSelectorRef}
+          value={selectedCameraId}
+          onChange={onCameraChange}
           disabled={activeFeature !== null}
           className="ml-2"
         >
+          {cameras.length === 0 && <option value="">Default webcam</option>}
           {cameras.map((camera, index) => (
             <option key={index} value={camera.deviceId}>
               {camera.label || `Camera ${index + 1}`}
@@ -317,6 +324,7 @@ function App() {
   // state
   const [customModels, setCustomModels] = useState([]);
   const [cameras, setCameras] = useState([]);
+  const [selectedCameraId, setSelectedCameraId] = useState("");
   const [imgSrc, setImgSrc] = useState(null);
   const [details, setDetails] = useState([]);
   const [activeFeature, setActiveFeature] = useState(null); // null, 'video', 'image', 'camera'
@@ -414,15 +422,34 @@ function App() {
     }
   }, [customModels]);
 
-  const getCameras = useCallback(async () => {
+  const getCameras = useCallback(async (preferredCameraId = "") => {
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       const videoDevices = devices.filter(
         (device) => device.kind === "videoinput"
       );
       setCameras(videoDevices);
+      const savedCameraId =
+        preferredCameraId || localStorage.getItem(CAMERA_STORAGE_KEY) || "";
+      const selectedDevice = videoDevices.find(
+        (device) => device.deviceId === savedCameraId
+      );
+      const nextCameraId =
+        selectedDevice?.deviceId || videoDevices[0]?.deviceId || "";
+      setSelectedCameraId(nextCameraId);
+      if (nextCameraId) {
+        localStorage.setItem(CAMERA_STORAGE_KEY, nextCameraId);
+      }
     } catch (err) {
       console.error("Error getting cameras:", err);
+    }
+  }, []);
+
+  const handle_CameraChange = useCallback((event) => {
+    const deviceId = event.target.value;
+    setSelectedCameraId(deviceId);
+    if (deviceId) {
+      localStorage.setItem(CAMERA_STORAGE_KEY, deviceId);
     }
   }, []);
 
@@ -499,22 +526,56 @@ function App() {
 
       setDetails([]);
       setActiveFeature(null);
-    } else if (cameraSelectorRef.current && cameraSelectorRef.current.value) {
+    } else if (cameraSelectorRef.current) {
       try {
-        // open camera
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: {
-            deviceId: cameraSelectorRef.current.value,
-          },
-          audio: false,
-        });
+        const selectedDeviceId = cameraSelectorRef.current.value;
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: selectedDeviceId
+              ? { deviceId: { ideal: selectedDeviceId } }
+              : true,
+            audio: false,
+          });
+        } catch (error) {
+          if (error.name !== "AbortError") {
+            throw error;
+          }
+
+          const devices = await navigator.mediaDevices.enumerateDevices();
+          const availableCamera = devices.find(
+            (device) =>
+              device.kind === "videoinput" &&
+              device.deviceId === selectedDeviceId
+          ) || devices.find((device) => device.kind === "videoinput");
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: availableCamera
+              ? { deviceId: { exact: availableCamera.deviceId } }
+              : true,
+            audio: false,
+          });
+        }
         cameraRef.current.srcObject = stream;
         setActiveFeature("camera");
+        setModelState((prev) => ({
+          ...prev,
+          statusMsg: "Camera opened",
+          statusColor: "green",
+        }));
+        const activeDeviceId = stream
+          .getVideoTracks()[0]
+          ?.getSettings().deviceId;
+        await getCameras(activeDeviceId);
       } catch (err) {
         console.error("Error accessing camera:", err);
+        setModelState((prev) => ({
+          ...prev,
+          statusMsg: `Camera access failed: ${err.message}`,
+          statusColor: "red",
+        }));
       }
     }
-  }, []);
+  }, [getCameras]);
 
   const handle_cameraLoad = useCallback(() => {
     overlayRef.current.width = cameraRef.current.clientWidth;
@@ -596,6 +657,8 @@ function App() {
         backendSelectorRef={backendSelectorRef}
         modelSelectorRef={modelSelectorRef}
         cameraSelectorRef={cameraSelectorRef}
+        selectedCameraId={selectedCameraId}
+        onCameraChange={handle_CameraChange}
         imgszTypeSelectorRef={imgszTypeSelectorRef}
         cameras={cameras}
         customModels={customModels}

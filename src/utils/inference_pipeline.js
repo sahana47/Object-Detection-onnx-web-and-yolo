@@ -58,7 +58,7 @@ export async function inference_pipeline(
         }
       }
       // Filter low confidence for ByteTrack.
-      if (maxScore <= 0.35) continue;
+      if (maxScore <= 0.25) continue;
 
       // x_center, y_center, width, height
       const w = bbox_data[i + NUM_PREDICTIONS * 2] * xRatio;
